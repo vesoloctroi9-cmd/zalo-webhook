@@ -4,29 +4,34 @@ export default async function handler(req, res) {
   // Health check
   if (req.method === "GET") return res.status(200).send("ok");
 
-  // 1) Đọc raw body CHÍNH XÁC
-  const chunks = [];
-  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
-  const raw = Buffer.concat(chunks);
+  // Lấy body thô đúng 100%
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
 
-  // 2) Lấy secret + signature header (hỗ trợ cả Node & Edge)
-  const secret = process.env.APP_SECRET || "";
-  const sigHeader =
-    (typeof req.headers?.get === "function"
-      ? req.headers.get("x-zalo-signature")
-      : req.headers?.["x-zalo-signature"]) || "";
+  // Lấy OA Secret Key từ env
+  const secret = process.env.OA_SECRET_KEY || "";
+  const sigHeader = req.headers["x-zalo-signature"] || "";
 
-  // 3) Tính HMAC-SHA256(raw, secret)
+  // Tính chữ ký
   const sigComputed = crypto.createHmac("sha256", secret).update(raw).digest("hex");
-  const ok = String(sigHeader) === sigComputed;
+  const ok = sigHeader === sigComputed;
 
-  // Log ngắn để kiểm tra
-  console.log("SIGNATURE_OK:", ok, {
-    bodyLen: raw.length,
-    head: String(sigHeader).slice(0, 12),
-    exp: sigComputed.slice(0, 12),
-  });
+  // Log kiểm tra cho dễ debug
+  try {
+    const obj = JSON.parse(raw);
+    console.log("SIGCHECK", {
+      ok,
+      appId: obj?.app_id,
+      ts: obj?.timestamp,
+      bodyLen: raw.length,
+      head: (sigHeader || "").slice(0, 12),
+    });
+  } catch {
+    console.log("SIGCHECK", { ok, bodyLen: raw.length, head: (sigHeader || "").slice(0, 12) });
+  }
 
   if (!ok) return res.status(401).json({ ok: false, reason: "BAD_SIGNATURE" });
+
+  // TODO: Ở bước sau mình mới gọi API Zalo để reply
   return res.status(200).send("ok");
 }
