@@ -1,9 +1,10 @@
 import crypto from "crypto";
 
 export default async function handler(req, res) {
+  // Zalo hay gọi GET để healthcheck
   if (req.method === "GET") return res.status(200).send("ok");
 
-  // Lấy RAW body y nguyên để Zalo verify
+  // Lấy RAW body để verify chữ ký
   let raw = "";
   for await (const chunk of req) raw += chunk;
 
@@ -18,22 +19,20 @@ export default async function handler(req, res) {
     .update(raw, "utf8")
     .digest("hex");
 
-  // DEBUG: in ra đủ thông tin để biết sai chỗ nào (đã che bớt)
-  console.log(
-    "SIGCHECK",
-    {
-      ok: sigHeader === sigComputed,
-      hasSecret: !!secret,
-      secretLen: secret.length,
-      bodyLen: raw.length,
-      head: sigHeader.slice(0, 12),
-      exp: sigComputed.slice(0, 12),
-      headers: Object.keys(req.headers).slice(0, 6),
-    }
-  );
+  // Log debug: nhìn vào Vercel Logs là biết sai ở đâu
+  console.log("SIGCHECK", {
+    ok: sigHeader === sigComputed,
+    hasSecret: !!secret,
+    secretLen: secret.length,
+    bodyLen: raw.length,
+    head: sigHeader.slice(0, 12),
+    exp: sigComputed.slice(0, 12),
+  });
 
   if (sigHeader !== sigComputed) {
     return res.status(401).json({ ok: false, reason: "BAD_SIGNATURE" });
   }
+
+  // (tạm thời chỉ trả 200 cho gọn)
   return res.status(200).send("ok");
 }
