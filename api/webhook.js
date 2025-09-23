@@ -4,33 +4,37 @@ export default async function handler(req, res) {
   // Health check
   if (req.method === "GET") return res.status(200).send("ok");
 
-  // Lấy raw body y như Zalo gửi
+  // Lấy raw body đúng y như Zalo gửi
   let raw = "";
   for await (const chunk of req) raw += chunk;
 
-  // Biến môi trường
+  // Lấy biến môi trường
   const appId  = process.env.APP_ID || "";
   const secret = process.env.APP_SECRET || "";
 
-  // Header chữ ký của Zalo (Node tự lower-case tên header)
+  // Lấy chữ ký Zalo gửi trong header (Node tự lower-case tên header)
   const sigHeader =
     req.headers["x-zevent-signature"] ||
-    req.headers["x-zalo-signature"] ||   // fallback nếu Zalo đổi tên
+    req.headers["x-zalo-signature"] || // fallback
     "";
-
-  // Header đôi khi có tiền tố "mac=", loại bỏ cho chắc
   const receivedSig = String(sigHeader).replace(/^mac\s*=\s*/i, "").trim();
 
-  // Lấy timestamp trong JSON payload
+  // Lấy timestamp (có thể trong body hoặc header)
   let ts = "";
   try {
     const obj = JSON.parse(raw || "{}");
     ts = String(obj.timestamp ?? obj.time ?? "");
   } catch (_) {}
+  ts = ts || String(
+    req.headers["x-zevent-timestamp"] ||
+    req.headers["x-zevent-time"] ||
+    ""
+  );
 
-  // Công thức: sha256(appId + rawBody + timeStamp + OASecretKey)
-  const base = `${appId}${raw}${ts}${secret}`;
-  const computed = crypto.createHash("sha256").update(base).digest("hex");
+  // *** CÔNG THỨC ZALO: HMAC-SHA256 ***
+  // base = appId + rawBody + timeStamp
+  const base = `${appId}${raw}${ts}`;
+  const computed = crypto.createHmac("sha256", secret).update(base).digest("hex");
 
   const ok = computed === receivedSig;
 
@@ -45,6 +49,6 @@ export default async function handler(req, res) {
 
   if (!ok) return res.status(401).json({ ok: false, reason: "BAD_SIGNATURE" });
 
-  // TODO: xử lý sự kiện tại đây (tạm thời trả lời 200)
+  // TODO: xử lý sự kiện ở đây (tạm thời trả về 200)
   return res.status(200).send("ok");
 }
