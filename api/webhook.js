@@ -4,59 +4,30 @@ export default async function handler(req, res) {
   // Health check
   if (req.method === "GET") return res.status(200).send("ok");
 
-  // Lấy raw body đúng y như Zalo gửi
-  let raw = "";
-  for await (const chunk of req) raw += chunk;
+  // 1) Đọc RAW BODY CHÍNH XÁC (dạng Buffer)
+  const chunks = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const raw = Buffer.concat(chunks); // <-- dùng raw bytes, KHÔNG parse trước
 
-  // ENV
-  const appId  = process.env.APP_ID || "";      // ID ứng dụng (số dài)
-  const secret = process.env.APP_SECRET || "";  // OA Secret Key
+  // 2) Lấy secret & signature header
+  const secret = process.env.APP_SECRET || "";           // APP_SECRET đã khai báo ở Vercel
+  const sigHeader = req.headers["x-zalo-signature"] || ""; // header luôn viết thường trong Node
 
-  // Header chữ ký (Node tự lower-case tên header)
-  let sigHeader =
-    req.headers["x-zevent-signature"] ||
-    req.headers["x-zalo-signature"] ||
-    "";
-  sigHeader = String(sigHeader).replace(/^mac\s*=\s*/i, "").trim().toLowerCase();
+  // 3) Tính HMAC-SHA256 trên RAW BODY
+  const sigComputed = crypto.createHmac("sha256", secret).update(raw).digest("hex");
+  const ok = String(sigHeader) === sigComputed;
 
-  // Lấy timestamp (ưu tiên trong body, fallback header)
-  let ts = "";
-  try { const o = JSON.parse(raw || "{}"); ts = String(o.timestamp ?? o.time ?? ""); } catch {}
-  ts = ts || String(
-    req.headers["x-zevent-timestamp"] ||
-    req.headers["x-zevent-time"] ||
-    ""
-  );
-
-  // Các phương án base theo khả năng Zalo dùng
-  const bases = [
-    `${appId}${raw}${ts}`,
-    `${appId}${ts}${raw}`,
-    `${raw}${appId}${ts}`,
-    `${raw}${ts}${appId}`,
-    `${ts}${appId}${raw}`,
-    `${ts}${raw}${appId}`,
-  ];
-
-  const sigs = bases.map(b =>
-    crypto.createHmac("sha256", secret).update(b).digest("hex")
-  );
-
-  const matchIndex = sigs.findIndex(s => s === sigHeader);
-  const ok = matchIndex !== -1;
-
-  console.log("SIGCHECK", {
-    ok,
-    appId: appId.slice(0, 6),
-    ts,
+  // Log ngắn để debug (ẩn bớt)
+  console.log("SIGNATURE_OK:", ok, {
     bodyLen: raw.length,
-    head: sigHeader.slice(0, 12),
-    candidates: sigs.map(s => s.slice(0, 12)),
-    matched: matchIndex, // -1 nếu không khớp; 0..5 nếu khớp phương án tương ứng
+    head: String(sigHeader).slice(0, 12),
+    exp: sigComputed.slice(0, 12),
   });
 
   if (!ok) return res.status(401).json({ ok: false, reason: "BAD_SIGNATURE" });
 
-  // Todo: xử lý sự kiện (tạm OK)
+  // 4) Xử lý sự kiện (tạm thời chỉ 200 OK)
   return res.status(200).send("ok");
 }
