@@ -1,51 +1,25 @@
-export default async function handler(req, res) {
-  // Health check
-  if (req.method === 'GET') return res.status(200).send('ok');
+import crypto from "crypto";
 
-  // Lấy raw body
-  let raw = '';
+export default async function handler(req, res) {
+  if (req.method === "GET") return res.status(200).send("ok");
+
+  // Lấy body "raw" đúng như Zalo gửi
+  let raw = "";
   for await (const chunk of req) raw += chunk;
 
-  // Verify chữ ký HMAC-SHA256 (header: x-zalo-signature)
-  const crypto = await import('node:crypto');
-  const appSecret = process.env.APP_SECRET || '';
-  const expected = crypto.createHmac('sha256', appSecret).update(raw).digest('hex');
-  const received = (req.headers['x-zalo-signature'] || '').toLowerCase();
+  const secret = process.env.APP_SECRET || "";
+  const sigHeader = req.headers["x-zalo-signature"] || "";
+  const sigComputed = crypto.createHmac("sha256", secret).update(raw).digest("hex");
+  const ok = sigHeader === sigComputed;
 
-  if (expected !== received) {
-    console.log('SIGNATURE_OK: false');
-    return res.status(401).end();
-  }
-  console.log('SIGNATURE_OK: true');
+  // Log debug: không lộ secret, chỉ in vài ký tự đầu
+  console.log("SIG DEBUG", {
+    hasSecret: !!secret,
+    secretLen: secret.length,
+    sigHeader: String(sigHeader).slice(0, 12),
+    sigComputed: sigComputed.slice(0, 12),
+  });
 
-  // Parse JSON
-  let payload = {};
-  try { payload = JSON.parse(raw); } catch { /* ignore */ }
-
-  // Nếu là tin nhắn text từ user => reply
-  if (payload?.event_name === 'user_send_text') {
-    const userId = payload?.sender?.id || payload?.sender?.user_id_by_app;
-    const text   = payload?.message?.text || '';
-
-    if (userId) {
-      try {
-        const r = await fetch('https://openapi.zalo.me/v3.0/oa/message', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'access_token': process.env.OA_ACCESS_TOKEN ?? ''
-          },
-          body: JSON.stringify({
-            recipient: { user_id: userId },
-            message:   { text: `Bạn vừa nhắn: ${text}` }
-          })
-        });
-        console.log('REPLY_STATUS:', r.status);
-      } catch (e) {
-        console.log('REPLY_ERROR:', e?.message ?? e);
-      }
-    }
-  }
-
-  return res.status(200).send('ok');
+  if (!ok) return res.status(401).json({ ok: false, reason: "BAD_SIGNATURE" });
+  return res.status(200).send("ok");
 }
