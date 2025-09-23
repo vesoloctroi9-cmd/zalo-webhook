@@ -4,22 +4,23 @@ export default async function handler(req, res) {
   // Health check
   if (req.method === "GET") return res.status(200).send("ok");
 
-  // 1) Đọc RAW BODY CHÍNH XÁC (dạng Buffer)
+  // 1) Đọc raw body CHÍNH XÁC
   const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  const raw = Buffer.concat(chunks); // <-- dùng raw bytes, KHÔNG parse trước
+  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+  const raw = Buffer.concat(chunks);
 
-  // 2) Lấy secret & signature header
-  const secret = process.env.APP_SECRET || "";           // APP_SECRET đã khai báo ở Vercel
-  const sigHeader = req.headers["x-zalo-signature"] || ""; // header luôn viết thường trong Node
+  // 2) Lấy secret + signature header (hỗ trợ cả Node & Edge)
+  const secret = process.env.APP_SECRET || "";
+  const sigHeader =
+    (typeof req.headers?.get === "function"
+      ? req.headers.get("x-zalo-signature")
+      : req.headers?.["x-zalo-signature"]) || "";
 
-  // 3) Tính HMAC-SHA256 trên RAW BODY
+  // 3) Tính HMAC-SHA256(raw, secret)
   const sigComputed = crypto.createHmac("sha256", secret).update(raw).digest("hex");
   const ok = String(sigHeader) === sigComputed;
 
-  // Log ngắn để debug (ẩn bớt)
+  // Log ngắn để kiểm tra
   console.log("SIGNATURE_OK:", ok, {
     bodyLen: raw.length,
     head: String(sigHeader).slice(0, 12),
@@ -27,7 +28,5 @@ export default async function handler(req, res) {
   });
 
   if (!ok) return res.status(401).json({ ok: false, reason: "BAD_SIGNATURE" });
-
-  // 4) Xử lý sự kiện (tạm thời chỉ 200 OK)
   return res.status(200).send("ok");
 }
