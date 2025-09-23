@@ -8,47 +8,55 @@ export default async function handler(req, res) {
   let raw = "";
   for await (const chunk of req) raw += chunk;
 
-  // Lấy biến môi trường
-  const appId  = process.env.APP_ID || "";
-  const secret = process.env.APP_SECRET || "";
+  // ENV
+  const appId  = process.env.APP_ID || "";      // ID ứng dụng (số dài)
+  const secret = process.env.APP_SECRET || "";  // OA Secret Key
 
-  // Lấy chữ ký Zalo gửi trong header (Node tự lower-case tên header)
-  const sigHeader =
+  // Header chữ ký (Node tự lower-case tên header)
+  let sigHeader =
     req.headers["x-zevent-signature"] ||
-    req.headers["x-zalo-signature"] || // fallback
+    req.headers["x-zalo-signature"] ||
     "";
-  const receivedSig = String(sigHeader).replace(/^mac\s*=\s*/i, "").trim();
+  sigHeader = String(sigHeader).replace(/^mac\s*=\s*/i, "").trim().toLowerCase();
 
-  // Lấy timestamp (có thể trong body hoặc header)
+  // Lấy timestamp (ưu tiên trong body, fallback header)
   let ts = "";
-  try {
-    const obj = JSON.parse(raw || "{}");
-    ts = String(obj.timestamp ?? obj.time ?? "");
-  } catch (_) {}
+  try { const o = JSON.parse(raw || "{}"); ts = String(o.timestamp ?? o.time ?? ""); } catch {}
   ts = ts || String(
     req.headers["x-zevent-timestamp"] ||
     req.headers["x-zevent-time"] ||
     ""
   );
 
-  // *** CÔNG THỨC ZALO: HMAC-SHA256 ***
-  // base = appId + rawBody + timeStamp
-  const base = `${appId}${raw}${ts}`;
-  const computed = crypto.createHmac("sha256", secret).update(base).digest("hex");
+  // Các phương án base theo khả năng Zalo dùng
+  const bases = [
+    `${appId}${raw}${ts}`,
+    `${appId}${ts}${raw}`,
+    `${raw}${appId}${ts}`,
+    `${raw}${ts}${appId}`,
+    `${ts}${appId}${raw}`,
+    `${ts}${raw}${appId}`,
+  ];
 
-  const ok = computed === receivedSig;
+  const sigs = bases.map(b =>
+    crypto.createHmac("sha256", secret).update(b).digest("hex")
+  );
+
+  const matchIndex = sigs.findIndex(s => s === sigHeader);
+  const ok = matchIndex !== -1;
 
   console.log("SIGCHECK", {
     ok,
     appId: appId.slice(0, 6),
     ts,
     bodyLen: raw.length,
-    head: receivedSig.slice(0, 12),
-    comp: computed.slice(0, 12),
+    head: sigHeader.slice(0, 12),
+    candidates: sigs.map(s => s.slice(0, 12)),
+    matched: matchIndex, // -1 nếu không khớp; 0..5 nếu khớp phương án tương ứng
   });
 
   if (!ok) return res.status(401).json({ ok: false, reason: "BAD_SIGNATURE" });
 
-  // TODO: xử lý sự kiện ở đây (tạm thời trả về 200)
+  // Todo: xử lý sự kiện (tạm OK)
   return res.status(200).send("ok");
 }
